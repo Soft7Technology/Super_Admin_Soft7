@@ -8,9 +8,7 @@ import {
   Trash2,
   Sun,
   Moon,
-  Bell,
   User,
-  Settings,
   LogOut,
   ChevronDown,
   AlertTriangle,
@@ -18,7 +16,6 @@ import {
 } from "lucide-react";
 import { useTheme, tokens } from "../context/ThemeContext";
 import { useRouter, usePathname } from "next/navigation";
-import NotificationModal from "./NotificationModal";
 import { axiosInstance } from "@/lib/axiosInstance";
 import ProfileAvatar from "./ProfileAvatar";
 
@@ -36,7 +33,6 @@ export default function Topbar({
   const [creditBalance, setCreditBalance] = useState("0");
   const [sf, setSf] = useState(false);
   const [dd, setDd] = useState(false);
-  const [notificationOpen, setNotificationOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [isMobile, setIsMobile] = useState(false);
   const [winWidth, setWinWidth] = useState(1440);
@@ -46,7 +42,6 @@ export default function Topbar({
   const [isDeleting, setIsDeleting] = useState(false);
   const [deleteStatus, setDeleteStatus] = useState<string | null>(null);
 
-  const dropdownRef = useRef<HTMLDivElement>(null);
   const profileMenuRef = useRef<HTMLDivElement>(null);
   const cleanupRef = useRef<HTMLDivElement>(null);
 
@@ -109,7 +104,6 @@ const searchDirectory = [
   { title: "Manage Companies", subtitle: "Page", route: "/user/manage-companies" },
   { title: "All User", subtitle: "Page", route: "/user/all-user" },
   { title: "Audit Logs", subtitle: "Page", route: "/user/audit-logs" },
-  { title: "System", subtitle: "Page", route: "/user/system" },
   { title: "Profile", subtitle: "Page", route: "/user/profile" },
   { title: "Support Tickets", subtitle: "Page", route: "/user/support-tickets" },
   { title: "Permissions", subtitle: "Page", route: "/user/permissions" },
@@ -162,7 +156,6 @@ useEffect(() => {
   const getTitle = () => {
     if (pathname.includes("dashboard")) return "Dashboard";
     if (pathname.includes("profile")) return "Profile";
-    if (pathname.includes("system")) return "Settings";
     if (pathname.includes("subscription")) return "Subscription";
     if (pathname.includes("manage-companies")) return "Manage Companies";
     if (pathname.includes("all-user")) return "All User";
@@ -543,29 +536,6 @@ useEffect(() => {
           )}
         </button>
 
-        <div ref={dropdownRef} style={{ position: "relative" }}>
-          <div
-            onClick={() => setNotificationOpen(!notificationOpen)}
-            title="Notifications"
-            style={{
-              width: isMobile ? "32px" : "36px",
-              height: isMobile ? "32px" : "36px",
-              borderRadius: isMobile ? "6px" : "8px",
-              background: t.iconBox,
-              border: `1px solid ${t.border}`,
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              cursor: "pointer",
-              color: t.textSub,
-              transition:
-                "transform 0.15s ease, background 0.15s ease, border-color 0.15s ease",
-            }}
-          >
-            <Bell size={17} strokeWidth={2} />
-          </div>
-        </div>
-
         <div
           style={{
             width: "1px",
@@ -653,11 +623,6 @@ useEffect(() => {
                   route: "/user/profile",
                 },
                 {
-                  icon: <Settings size={16} strokeWidth={2} />,
-                  label: "Settings",
-                  route: "/user/system",
-                },
-                {
                   icon: <LogOut size={16} strokeWidth={2} />,
                   label: "Logout",
                   red: true,
@@ -706,11 +671,6 @@ useEffect(() => {
           )}
         </div>
       </div>
-
-      <NotificationModal
-        isOpen={notificationOpen}
-        onClose={() => setNotificationOpen(false)}
-      />
 
       {/* Confirmation Modal for Data Cleanup */}
       {confirmRange && (
@@ -778,8 +738,7 @@ useEffect(() => {
               }}
             >
               Are you sure you want to delete all historical data (Messages,
-              Conversations, Webhooks, Wallet Transactions, support tickets, and
-              notifications) older than{" "}
+              Conversations, Webhooks, Wallet Transactions, and support tickets) older than{" "}
               <strong>
                 {confirmRange === "day"
                   ? "24 hours"

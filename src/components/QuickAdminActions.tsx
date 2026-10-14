@@ -7,7 +7,6 @@ import {
   ShieldCheck,
   TicketPercent,
   Receipt,
-  Settings,
   UserCircle,
   ChevronRight,
   Zap,
@@ -65,15 +64,6 @@ export default function QuickAdminActions() {
       route: "/user/transactions",
       color: "var(--crm-yellow, #f59f00)",
       bgColor: "rgba(245, 159, 0, 0.12)",
-    },
-    {
-      id: "system",
-      title: "System Config",
-      desc: "Platform settings, email & maintenance",
-      icon: <Settings size={18} strokeWidth={2.2} />,
-      route: "/user/system",
-      color: "var(--crm-indigo, #6366f1)",
-      bgColor: "rgba(99, 102, 241, 0.12)",
     },
     {
       id: "profile",

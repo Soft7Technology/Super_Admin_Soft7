@@ -7,7 +7,6 @@ import {
   ClipboardList,
   CreditCard,
   LayoutDashboard,
-  Settings,
   TicketPercent,
   UserCircle,
   Users,
@@ -37,7 +36,6 @@ const NAV_ITEMS: NavItem[] = [
   { icon: TicketPercent, label: "Support Tickets", route: "/user/support-tickets" },
   { icon: ShieldCheck, label: "Permissions", route: "/user/permissions" },
   { icon: Receipt, label: "Transactions", route: "/user/transactions" },
-  { icon: Settings, label: "System", route: "/user/system" },
   { icon: UserCircle, label: "Profile", route: "/user/profile" },
 ];
 
