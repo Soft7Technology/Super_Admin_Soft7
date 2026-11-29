@@ -1087,128 +1087,86 @@ export default function ManageCompanies() {
   // BULK DELETE
   // ─────────────────────────────────────────────────────────────────────────
 
+  const handleBulkDelete = async () => {
+    if (selectedCompanies.length === 0) {
+      return;
+    }
 
-const handleBulkDelete = async () => {
-  if (selectedCompanies.length === 0) return;
+    const result = await Swal.fire({
+      title: "Delete Selected Companies?",
+      text: "This action cannot be undone",
+      icon: "warning",
+      showCancelButton: true,
+      confirmButtonColor: "#ef4444",
+      cancelButtonColor: "#6b7280",
+      confirmButtonText: "Delete",
+    });
 
-  const result = await Swal.fire({
-    title: "Delete Selected Companies?",
-    text: `You are about to delete ${selectedCompanies.length} companies.`,
-    icon: "warning",
-    input: "textarea",
-    inputLabel: "Reason for deletion",
-    inputPlaceholder: "Enter the reason for deleting these companies...",
-    inputAttributes: {
-      maxlength: "500",
-    },
-    showCancelButton: true,
-    confirmButtonColor: "#ef4444",
-    cancelButtonColor: "#6b7280",
-    confirmButtonText: "Delete Selected",
-    cancelButtonText: "Cancel",
-    reverseButtons: true,
-    inputValidator: (value) => {
-      if (!value?.trim()) {
-        return "Please provide a reason for deletion.";
-      }
-      return null;
-    },
-  });
+    if (!result.isConfirmed) {
+      return;
+    }
 
-  if (!result.isConfirmed || !result.value?.trim()) return;
+    try {
+      await axiosInstance.delete("/v1/super-admin/companies/bulk-delete", {
+        data: { company_ids: selectedCompanies },
+      });
 
-  try {
-    const reason = result.value.trim();
-    const idsToDelete = [...selectedCompanies];
+      setSelectedCompanies([]);
+      setSelectAll(false);
 
-    await Promise.all(
-      idsToDelete.map((id) =>
-        axiosInstance.delete(`/v1/super-admin/companies/${id}`, {
-          data: { reason },
-        }),
-      ),
-    );
+      toast.success(
+        `${selectedCompanies.length} companies deleted successfully`,
+      );
 
-    setSelectedCompanies([]);
-    setSelectAll(false);
+      await fetchCompanies();
+    } catch (error: any) {
+      console.error("BULK DELETE ERROR =>", error);
 
-    toast.success(`${idsToDelete.length} companies deleted successfully`);
-
-    await fetchCompanies();
-  } catch (error: any) {
-    console.error("BULK DELETE ERROR =>", error);
-    toast.error(getApiError(error, "Failed to delete selected companies"));
-    await fetchCompanies();
-  }
-};
-
+      toast.error(getApiError(error, "Failed to delete selected companies"));
+    }
+  };
 
   // ─────────────────────────────────────────────────────────────────────────
   // DELETE
   // ─────────────────────────────────────────────────────────────────────────
 
-
-const handleDelete = async (companyId: string) => {
-  const result = await Swal.fire({
-    title: "Delete Company?",
-    text: "This action cannot be undone. Please provide a reason.",
-    icon: "warning",
-    input: "textarea",
-    inputLabel: "Reason for deletion",
-    inputPlaceholder: "Enter the reason for deleting this company...",
-    inputAttributes: {
-      "aria-label": "Reason for deleting company",
-      maxlength: "500",
-    },
-    showCancelButton: true,
-    confirmButtonColor: "#ef4444",
-    cancelButtonColor: "#6b7280",
-    confirmButtonText: "Delete Company",
-    cancelButtonText: "Cancel",
-    reverseButtons: true,
-    focusCancel: true,
-    inputValidator: (value) => {
-      if (!value?.trim()) {
-        return "Please provide a reason for deletion.";
-      }
-      return null;
-    },
-  });
-
-  if (!result.isConfirmed || !result.value?.trim()) {
-    return;
-  }
-
-  try {
-    const endpoint = `/v1/super-admin/companies/${companyId}`;
-
-    const payload = {
-      reason: result.value.trim(),
-    };
-
-    console.log("DELETE COMPANY PAYLOAD =>", payload);
-
-    const { data } = await axiosInstance.delete(endpoint, {
-      data: payload,
+  const handleDelete = async (companyId: string) => {
+    const result = await Swal.fire({
+      title: "Delete Company?",
+      text: "This action cannot be undone",
+      icon: "warning",
+      showCancelButton: true,
+      confirmButtonColor: "#ef4444",
+      cancelButtonColor: "#6b7280",
+      confirmButtonText: "Delete",
     });
 
-    console.log("DELETE COMPANY RESPONSE =>", data);
-
-    if (data?.success) {
-      toast.success("Company deleted successfully");
-      setViewTarget(null);
-      await fetchCompanies();
-    } else {
-      toast.error(
-        data?.message || data?.error?.message || "Failed to delete company",
-      );
+    if (!result.isConfirmed) {
+      return;
     }
-  } catch (error: any) {
-    console.error("DELETE COMPANY ERROR =>", error);
-    toast.error(getApiError(error, "Failed to delete company"));
-  }
-};
 
+    try {
+      const endpoint = `/v1/super-admin/companies/${companyId}`;
+
+      console.log("DELETE URL =>", endpoint);
+
+      const { data } = await axiosInstance.delete(endpoint);
+
+      console.log("DELETE RESPONSE =>", data);
+
+      if (data?.success) {
+        toast.success("Company deleted successfully");
+
+        await fetchCompanies();
+      } else {
+        toast.error(data?.message || "Failed to delete company");
+      }
+    } catch (error: any) {
+      console.error("DELETE ERROR =>", error);
+
+      toast.error(getApiError(error, "Failed to delete company"));
+    }
+  };
 
   // ─────────────────────────────────────────────────────────────────────────
   // STATUS
@@ -1316,7 +1274,7 @@ const handleDelete = async (companyId: string) => {
           label="Total Companies"
           value={String(pagination.total)}
           icon={<Building2 size={18} />}
-          color="#087f5b"
+          color="#0891b2"
         />
 
         <KPI
@@ -1325,7 +1283,7 @@ const handleDelete = async (companyId: string) => {
             companies.filter((company) => company.status === "ACTIVE").length,
           )}
           icon={<CheckCircle2 size={18} />}
-          color="#087f5b"
+          color="#10b981"
         />
 
         <KPI
@@ -1335,7 +1293,7 @@ const handleDelete = async (companyId: string) => {
               .length,
           )}
           icon={<Ban size={18} />}
-          color="#087f5b"
+          color="#ef4444"
         />
       </div>
 
@@ -1474,11 +1432,7 @@ const handleDelete = async (companyId: string) => {
 
                   <td>
                     <span className="mc-credit-badge">
-                      ₹
-                      {Number(company.creditBalance || 0).toLocaleString(
-                        "en-IN",
-                        { minimumFractionDigits: 2 },
-                      )}
+                      ₹{Number(company.creditBalance || 0).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
                     </span>
                   </td>
 
