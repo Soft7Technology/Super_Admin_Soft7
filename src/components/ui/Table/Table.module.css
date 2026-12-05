@@ -74,6 +74,30 @@
   .empty {
     padding: 0;
   }
+  .scrollY {
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+  /* Pinned columns — stay visible while the table scrolls sideways. */
+  .stickyLeft,
+  .stickyRight {
+    position: sticky;
+    z-index: 1;
+    background-color: var(--color-surface);
+  }
+  .stickyLeft {
+    left: 0;
+    box-shadow: inset -1px 0 0 var(--color-border-subtle);
+  }
+  .stickyRight {
+    right: 0;
+    box-shadow: inset 1px 0 0 var(--color-border-subtle);
+  }
+  .th.stickyLeft,
+  .th.stickyRight {
+    z-index: 2;
+    background-color: var(--color-surface-muted);
+  }
 
   /* .native — the same look for plain <table> markup (th/td without classes).
      Used by page modules via "composes: native from …Table.module.css". */

@@ -17,6 +17,7 @@ import {
   TicketPercent,
   UserCircle,
   Users,
+  Wallet,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import IconButton from "@/components/ui/IconButton";
@@ -55,13 +56,14 @@ const NAV_SECTIONS: { title: string; items: NavEntry[] }[] = [
       { type: "link", label: "Manage Companies", href: "/user/manage-companies", icon: <Building2 size={ICON} /> },
       { type: "link", label: "All User", href: "/user/all-user", icon: <Users size={ICON} /> },
       { type: "link", label: "Transactions", href: "/user/transactions", icon: <Receipt size={ICON} /> },
+      { type: "link", label: "Fees & Add-ons", href: "/user/billing", icon: <Wallet size={ICON} /> },
     ],
   },
   {
     title: "Operations",
     items: [
       { type: "link", label: "Support Tickets", href: "/user/support-tickets", icon: <TicketPercent size={ICON} /> },
-      { type: "link", label: "Audit Logs", href: "/user/audit-logs", icon: <ClipboardList size={ICON} /> },
+      { type: "link", label: "Activity & Audits", href: "/user/audit-logs", icon: <ClipboardList size={ICON} /> },
     ],
   },
   {

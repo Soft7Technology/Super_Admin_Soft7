@@ -17,6 +17,10 @@ interface UseUsersParams {
   status?: string;
   role?: string;
   search?: string;
+  /** When set, only users of this company are fetched. */
+  companyId?: string;
+  /** Optional display name used for users returned by the company endpoint. */
+  companyName?: string;
 }
 
 interface UseUsersReturn {
@@ -201,6 +205,8 @@ function toApiRole(role: string): string {
 export function useUsers({
   page = 1,
   limit = 25,
+  companyId,
+  companyName,
 }: UseUsersParams = {}): UseUsersReturn {
   const [users, setUsers] = useState<User[]>([]);
   const [stats, setStats] = useState<UserStats>(EMPTY_STATS);
@@ -239,7 +245,11 @@ export function useUsers({
       setError(null);
 
       try {
-        const { data: resJson } = await axiosInstance.get(EXTERNAL_USERS_API, {
+        const url = companyId
+          ? `/v1/super-admin/companies/${encodeURIComponent(companyId)}/users`
+          : EXTERNAL_USERS_API;
+
+        const { data: resJson } = await axiosInstance.get(url, {
           params: {
             page,
             limit,
@@ -248,7 +258,18 @@ export function useUsers({
 
         const records = recordsFromResponse(resJson);
 
-        const mappedUsers = records.map(mapExternalUser);
+        // The company endpoint may omit company info on each record — fill it in.
+        const mappedUsers = records.map((r: any) =>
+          mapExternalUser(
+            companyId
+              ? {
+                  ...r,
+                  company_id: r?.company_id ?? r?.companyId ?? companyId,
+                  company_name: r?.company?.name ?? r?.company_name ?? companyName,
+                }
+              : r,
+          ),
+        );
 
         const paginationData = paginationFromResponse(resJson, page, limit);
 
@@ -290,7 +311,7 @@ export function useUsers({
     return () => {
       cancelled = true;
     };
-  }, [page, limit, tick]);
+  }, [page, limit, tick, companyId, companyName]);
 
   return {
     users,

@@ -15,7 +15,7 @@ export const SEARCH_DIRECTORY: SearchEntry[] = [
   { title: "Dashboard", subtitle: "Page", route: "/user/dashboard" },
   { title: "Manage Companies", subtitle: "Page", route: "/user/manage-companies" },
   { title: "All User", subtitle: "Page", route: "/user/all-user" },
-  { title: "Audit Logs", subtitle: "Page", route: "/user/audit-logs" },
+  { title: "Activity & Audit Logs", subtitle: "Page", route: "/user/audit-logs" },
   { title: "System", subtitle: "Page", route: "/user/system" },
   { title: "Profile", subtitle: "Page", route: "/user/profile" },
   { title: "Support Tickets", subtitle: "Page", route: "/user/support-tickets" },

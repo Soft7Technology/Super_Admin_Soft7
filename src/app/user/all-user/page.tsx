@@ -7,6 +7,7 @@ import { User, UserStats, planVariant, roleVariant } from "./types";
 
 import { Badge } from "./components/Badge";
 import { useUsers } from "./hooks/useUsers";
+import { useCompanies } from "./hooks/useCompanies";
 import { KPI } from "./components/KPI";
 import { FilterBar } from "./components/FilterBar";
 import { DetailPanel } from "./components/DetailPanel";
@@ -16,6 +17,7 @@ import {
   Eye,
   Pencil,
   KeyRound,
+  LogIn,
   Shield,
   ShieldOff,
   ShieldCheck,
@@ -37,13 +39,20 @@ import Pagination from "@/components/ui/Pagination";
 import Table from "@/components/ui/Table";
 import type { Column } from "@/components/ui/Table";
 import { useTheme } from "@/context/ThemeContext";
+import { useConfirm } from "@/components/ui/ConfirmDialog";
+
+// Returns a one-time login_url (admin.soft7.in/auth/superadmin#code=..., valid 2 min, single use).
+const LOGIN_AS_API = "/v1/super-admin/users/login-as";
 
 export default function AllUsers() {
   const { isDark } = useTheme();
+  const { confirm, prompt, dialog } = useConfirm();
 
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("ALL");
   const [role, setRole] = useState("ALL");
+  const [company, setCompany] = useState("ALL");
+  const [impersonatingId, setImpersonatingId] = useState<string | null>(null);
   const [sort, setSort] = useState("name");
   const [detail, setDetail] = useState<User | null>(null);
   const [selectedUsers, setSelectedUsers] = useState<string[]>([]);
@@ -56,6 +65,9 @@ export default function AllUsers() {
   const [suspendingId, setSuspendingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
+  const { companies, loading: companiesLoading } = useCompanies();
+  const selectedCompany = companies.find((c) => c.id === company);
+
   const {
     users,
     stats,
@@ -67,6 +79,8 @@ export default function AllUsers() {
   } = useUsers({
     page: currentPage,
     limit: rowsPerPage,
+    companyId: company === "ALL" ? undefined : company,
+    companyName: selectedCompany?.name,
   });
 
   // Filter users by status, role, and search query
@@ -137,9 +151,12 @@ export default function AllUsers() {
 
   const handleDeleteSelected = async () => {
     if (!selectedUsers.length) return;
-    const confirmDelete = window.confirm(
-      `Delete ${selectedUsers.length} users?`,
-    );
+    const confirmDelete = await confirm({
+      title: `Delete ${selectedUsers.length} user${selectedUsers.length > 1 ? "s" : ""}?`,
+      message: "This permanently removes the selected users and can't be undone.",
+      confirmLabel: "Delete",
+      tone: "danger",
+    });
     if (!confirmDelete) return;
     try {
       await axiosInstance.delete("/v1/admin/users/bulk-delete", {
@@ -200,7 +217,50 @@ export default function AllUsers() {
       setDeletingId(null);
     }
   };
+  const handleLoginAs = async (user: User) => {
+    const reason = await prompt({
+      title: `Log in as ${user.name}?`,
+      message: `Opens ${user.email}'s admin dashboard in a new tab with their permissions. The session lasts 15 minutes.`,
+      input: { label: "Reason (saved in the audit trail)", defaultValue: "Customer support", required: true },
+      confirmLabel: "Log in",
+    });
+    if (reason === null) return;
+
+    // Open the tab synchronously so popup blockers allow it, then point it at the dashboard.
+    const tab = window.open("about:blank", "_blank");
+    if (!tab) {
+      toast.error("Your browser blocked the new tab. Allow pop-ups for this site and try again.");
+      return;
+    }
+    tab.opener = null; // the admin dashboard must not be able to reach this window
+    try {
+      setImpersonatingId(user.id);
+      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(user.companyId ?? "");
+      const { data } = await axiosInstance.post(LOGIN_AS_API, {
+        email: user.email,
+        reason: reason.trim() || "Customer support",
+        // Disambiguates users who share an email across companies.
+        ...(isUuid ? { company_id: user.companyId } : {}),
+      });
+      const url: string | undefined = data?.data?.login_url ?? data?.login_url;
+      if (!url) throw new Error(data?.message || "No login URL returned");
+      tab.location.href = url;
+      toast.success(`Opening ${user.name}'s dashboard`);
+    } catch (error: any) {
+      tab.close();
+      toast.error(error?.response?.data?.message || error?.message || "Could not log in as this user");
+    } finally {
+      setImpersonatingId(null);
+    }
+  };
+
   // Reset to page 1 whenever filters change
+  const handleCompanyChange = (value: string) => {
+    setCompany(value);
+    setSelectedUsers([]);
+    setCurrentPage(1);
+  };
+
   const handleStatusChange = (value: string) => {
     setStatus(value);
     setCurrentPage(1);
@@ -292,8 +352,20 @@ export default function AllUsers() {
       key: "actions",
       header: "Actions",
       align: "right",
+      sticky: "right",
       render: (user) => (
         <div className="flex items-center justify-end gap-1">
+          {user.role.toLowerCase() === "admin" && (
+            <IconButton
+              size="sm"
+              aria-label="Login as Admin"
+              title="Login to this admin's dashboard"
+              icon={<LogIn size={15} />}
+              className="text-primary-text hover:bg-primary-lighter"
+              disabled={impersonatingId === user.id}
+              onClick={() => handleLoginAs(user)}
+            />
+          )}
           <IconButton size="sm" aria-label="View Details" icon={<Eye size={15} />} onClick={() => setDetail(user)} />
           <IconButton size="sm" aria-label="Edit User" icon={<Pencil size={15} />} onClick={() => setEditUser(user)} />
           <IconButton size="sm" aria-label="Reset Password" icon={<KeyRound size={15} />} onClick={() => setPasswordUser(user)} />
@@ -353,6 +425,10 @@ export default function AllUsers() {
         onRoleChange={handleRoleChange}
         sort={sort}
         onSortChange={handleSortChange}
+        company={company}
+        onCompanyChange={handleCompanyChange}
+        companies={companies}
+        companiesLoading={companiesLoading}
         count={filteredUsers.length}
         loading={loading}
         rightSlot={
@@ -372,6 +448,7 @@ export default function AllUsers() {
         data={sortedUsers}
         rowKey={(user) => user.id}
         loading={loading}
+        maxHeight="65vh"
         emptyMessage="No users match your filters"
       />
 
@@ -428,6 +505,7 @@ export default function AllUsers() {
         draggable
         theme={isDark ? "dark" : "light"}
       />
+      {dialog}
     </PageContainer>
   );
 }

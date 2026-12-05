@@ -5,6 +5,8 @@ import { Card } from "@/components/ui/Card";
 import Input from "@/components/ui/Input";
 import SegmentedControl from "@/components/ui/SegmentedControl";
 import Select from "@/components/ui/Select";
+import { CompanyPicker } from "./CompanyPicker";
+import type { CompanyOption } from "../hooks/useCompanies";
 
 interface FilterBarProps {
   search: string;
@@ -15,6 +17,10 @@ interface FilterBarProps {
   onRoleChange: (value: string) => void;
   sort: string;
   onSortChange: (value: string) => void;
+  company: string;
+  onCompanyChange: (value: string) => void;
+  companies: CompanyOption[];
+  companiesLoading?: boolean;
   count: number;
   loading: boolean;
   /** Optional extra content rendered at the end of the filter bar row
@@ -35,6 +41,7 @@ export function FilterBar({
   status, onStatusChange,
   role,   onRoleChange,
   sort,   onSortChange,
+  company, onCompanyChange, companies, companiesLoading,
   count,  loading,
   rightSlot,
 }: FilterBarProps) {
@@ -49,6 +56,14 @@ export function FilterBar({
           onChange={(e) => onSearchChange(e.target.value)}
           placeholder="Search name, email, domain..."
           aria-label="Search users"
+        />
+
+        {/* Company */}
+        <CompanyPicker
+          value={company}
+          onChange={onCompanyChange}
+          companies={companies}
+          loading={companiesLoading}
         />
 
         <div className="flex flex-wrap items-center gap-2">

@@ -14,6 +14,8 @@ export interface Column<T> {
   render?: (row: T) => ReactNode;
   width?: string;
   align?: "left" | "center" | "right";
+  /** Pin the column to an edge so it stays visible while the table scrolls horizontally. */
+  sticky?: "left" | "right";
 }
 
 export interface TableProps<T> {
@@ -28,6 +30,8 @@ export interface TableProps<T> {
   emptyMessage?: ReactNode;
   emptyDescription?: ReactNode;
   className?: string;
+  /** Max height of the scroll area (e.g. "65vh"). Enables vertical scrolling with a fixed header. */
+  maxHeight?: string;
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -43,7 +47,11 @@ export default function Table<T extends Record<string, any>>({
   emptyMessage = "No data available",
   emptyDescription,
   className,
+  maxHeight,
 }: TableProps<T>) {
+  const stickyClass = (column: Column<T>) =>
+    column.sticky === "right" ? styles.stickyRight : column.sticky === "left" ? styles.stickyLeft : undefined;
+
   const sortIcon = (key: string) =>
     sortKey !== key ? (
       <ArrowUpDown size={13} />
@@ -54,7 +62,10 @@ export default function Table<T extends Record<string, any>>({
     );
 
   return (
-    <div className={cn(styles.container, className)}>
+    <div
+      className={cn(styles.container, maxHeight && styles.scrollY, className)}
+      style={maxHeight ? { maxHeight } : undefined}
+    >
       <table className={styles.table}>
         <thead>
           <tr>
@@ -71,6 +82,7 @@ export default function Table<T extends Record<string, any>>({
                   styles[column.align || "left"],
                   column.sortable && styles.sortable,
                   sortKey === column.key && styles.sorted,
+                  stickyClass(column),
                 )}
                 onClick={() => column.sortable && onSort?.(column.key)}
               >
@@ -105,7 +117,10 @@ export default function Table<T extends Record<string, any>>({
                 onClick={() => onRowClick?.(row)}
               >
                 {columns.map((column) => (
-                  <td key={column.key} className={cn(styles.td, styles[column.align || "left"])}>
+                  <td
+                    key={column.key}
+                    className={cn(styles.td, styles[column.align || "left"], stickyClass(column))}
+                  >
                     {column.render ? column.render(row) : row[column.key] ?? "—"}
                   </td>
                 ))}

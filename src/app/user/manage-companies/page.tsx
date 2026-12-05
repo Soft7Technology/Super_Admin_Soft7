@@ -16,7 +16,6 @@ import {
   Building2,
   CheckCircle2,
   Clock,
-  Eye,
   Pencil,
   Plus,
   RotateCcw,
@@ -45,6 +44,8 @@ import Table from "@/components/ui/Table";
 import type { Column } from "@/components/ui/Table";
 import Textarea from "@/components/ui/Textarea";
 import { cn } from "@/lib/utils";
+import { ColumnPicker } from "@/components/admin/ColumnPicker";
+import type { PickableColumn } from "@/components/admin/ColumnPicker";
 import { phoneButtonStyle, phoneDropdownStyle, phoneInputStyle } from "./phoneInputStyles";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -53,6 +54,32 @@ import { phoneButtonStyle, phoneDropdownStyle, phoneInputStyle } from "./phoneIn
 
 const COMPANIES_API = "/v1/super-admin/companies";
 const ITEMS_PER_PAGE = 25;
+
+// Table columns the user can show/hide. "select" and "actions" are always shown.
+const PICKABLE_COLUMNS: PickableColumn[] = [
+  { key: "name", label: "Company", locked: true },
+  { key: "email", label: "Email" },
+  { key: "creditBalance", label: "Credit Balance" },
+  { key: "domain", label: "Domain" },
+  { key: "phone", label: "Phone" },
+  { key: "status", label: "Status" },
+  { key: "businessId", label: "Business ID" },
+  { key: "createdAt", label: "Joined" },
+  { key: "apiKey", label: "API Key" },
+];
+const DEFAULT_COLUMNS = ["email", "creditBalance", "domain", "phone"];
+const COLUMNS_STORAGE_KEY = "sa_companies_visible_columns";
+
+function loadVisibleColumns(): string[] {
+  try {
+    const saved = JSON.parse(localStorage.getItem(COLUMNS_STORAGE_KEY) || "null");
+    if (Array.isArray(saved)) {
+      const known = new Set(PICKABLE_COLUMNS.map((c) => c.key));
+      return saved.filter((k) => typeof k === "string" && known.has(k));
+    }
+  } catch {}
+  return DEFAULT_COLUMNS;
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // TYPES
@@ -708,6 +735,19 @@ export default function ManageCompanies() {
   const [selectedCompanies, setSelectedCompanies] = useState<string[]>([]);
 
   const [selectAll, setSelectAll] = useState(false);
+  const [visibleColumns, setVisibleColumns] = useState<string[]>(DEFAULT_COLUMNS);
+
+  // Restore the saved column choice after mount (localStorage isn't available during SSR).
+  useEffect(() => {
+    setVisibleColumns(loadVisibleColumns());
+  }, []);
+
+  const handleVisibleColumnsChange = (next: string[]) => {
+    setVisibleColumns(next);
+    try {
+      localStorage.setItem(COLUMNS_STORAGE_KEY, JSON.stringify(next));
+    } catch {}
+  };
 
   const [pagination, setPagination] =
     useState<CompaniesPagination>(DEFAULT_PAGINATION);
@@ -1028,7 +1068,7 @@ export default function ManageCompanies() {
   // RENDER
   // ─────────────────────────────────────────────────────────────────────────
 
-  const columns: Column<Company>[] = [
+  const allColumns: Column<Company>[] = [
     {
       key: "select",
       width: "48px",
@@ -1054,13 +1094,9 @@ export default function ManageCompanies() {
       render: (company) => (
         <div className="flex items-center gap-3">
           <Avatar name={company.name} size="sm" />
-          <button
-            type="button"
-            className="truncate text-left font-medium text-foreground hover:text-primary-text hover:underline"
-            onClick={() => router.push(`/user/manage-companies/${company.id}`)}
-          >
+          <span className="truncate font-medium text-foreground">
             {company.name}
-          </button>
+          </span>
         </div>
       ),
     },
@@ -1070,6 +1106,11 @@ export default function ManageCompanies() {
       render: (company) => <span className="text-secondary-foreground">{company.email}</span>,
     },
     {
+      key: "domain",
+      header: "Domain",
+      render: (company) => <span className="text-secondary-foreground">{company.domain}</span>,
+    },
+    {
       key: "phone",
       header: "Phone",
       render: (company) => <span className="tabular-nums text-secondary-foreground">{company.phone}</span>,
@@ -1077,7 +1118,15 @@ export default function ManageCompanies() {
     {
       key: "businessId",
       header: "Business ID",
-      render: (company) => <span className="text-secondary-foreground">{company.businessId || "—"}</span>,
+      render: (company) => (
+        <span className="font-mono text-xs text-secondary-foreground">{company.businessId || "—"}</span>
+      ),
+    },
+    {
+      key: "apiKey",
+      header: "API Key",
+      render: (company) =>
+        company.apiKey ? <Badge variant="success">Configured</Badge> : <Badge variant="neutral">Not set</Badge>,
     },
     {
       key: "creditBalance",
@@ -1103,14 +1152,9 @@ export default function ManageCompanies() {
       key: "actions",
       header: "Actions",
       align: "right",
+      sticky: "right",
       render: (company) => (
         <div className="flex items-center justify-end gap-1">
-          <IconButton
-            size="sm"
-            aria-label="View"
-            icon={<Eye size={15} />}
-            onClick={() => router.push(`/user/manage-companies/${company.id}`)}
-          />
           <IconButton
             size="sm"
             aria-label="Edit"
@@ -1135,8 +1179,16 @@ export default function ManageCompanies() {
     },
   ];
 
+  // Visible columns in the picker's order; select + actions always shown.
+  const columnOrder = ["select", ...PICKABLE_COLUMNS.map((c) => c.key), "actions"];
+  const columns = columnOrder
+    .filter((key) => key === "select" || key === "actions" || key === "name" || visibleColumns.includes(key))
+    .map((key) => allColumns.find((c) => c.key === key))
+    .filter((c): c is Column<Company> => Boolean(c));
+
   return (
-    <PageContainer>
+    // Fill the viewport height so only the table scrolls, not the whole page.
+    <PageContainer className="flex h-full flex-col pb-6">
       <PageHeader
         title="Manage Companies"
         description="All registered companies and their subscription health."
@@ -1215,6 +1267,13 @@ export default function ManageCompanies() {
               </Button>
             )}
 
+            <ColumnPicker
+              columns={PICKABLE_COLUMNS}
+              visible={visibleColumns}
+              onChange={handleVisibleColumnsChange}
+              defaults={DEFAULT_COLUMNS}
+            />
+
             <Checkbox label="Select All" checked={selectAll} onChange={handleSelectAll} />
 
             <span className="whitespace-nowrap text-sm text-muted-foreground">
@@ -1233,6 +1292,7 @@ export default function ManageCompanies() {
           data={paginatedCompanies}
           rowKey={(company) => company.id}
           loading={loading}
+          className="min-h-[280px] flex-1 overflow-auto overscroll-contain"
           emptyMessage="No companies found"
           emptyDescription="Start by adding one."
         />

@@ -37,6 +37,9 @@ import EmptyState from "@/components/ui/EmptyState";
 import Modal from "@/components/ui/Modal";
 import Skeleton from "@/components/ui/Skeleton";
 import Tabs from "@/components/ui/Tabs";
+import { UserLogsPanel } from "./UserLogsPanel";
+import { useConfirm } from "@/components/ui/ConfirmDialog";
+import { LOGS_API, fetchActivity, formatDateTime, relativeTime } from "@/lib/logsApi";
 import { cn } from "@/lib/utils";
 import { Badge } from "../components/Badge";
 import { EditUserModal } from "../components/EditUserModal";
@@ -182,7 +185,11 @@ export default function UserProfilePage() {
   const [stats, setStats] = useState<UserProfileStats>(DEFAULT_STATS);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<"Overview" | "Activity Log" | "Campaigns" | "Plan">("Overview");
+  const [activeTab, setActiveTab] = useState<"Overview" | "Campaigns" | "Plan">("Overview");
+  const { confirm, dialog } = useConfirm();
+  // Live data from the super-admin APIs (user details, messaging overview, latest activity).
+  const [lastLoginAt, setLastLoginAt] = useState<string | null>(null);
+  const [lastActivity, setLastActivity] = useState<{ at: string; description: string } | null>(null);
 
   // Modals state
   const [isEditOpen, setIsEditOpen] = useState(false);
@@ -190,6 +197,88 @@ export default function UserProfilePage() {
   const [isPlanModalOpen, setIsPlanModalOpen] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
   const [selectedPlan, setSelectedPlan] = useState("Pro");
+
+  /**
+   * Real numbers for this user:
+   *  - GET /super-admin/users/:id                          → profile, plan, contacts/campaign counts, last login
+   *  - GET /super-admin/companies/:companyId/:id/overview  → message stats
+   *  - GET /super-admin/users/:id/activity-logs?limit=1    → most recent activity ("Last Active")
+   */
+  const loadLiveData = useCallback(async () => {
+    if (!userId) return;
+    let companyId: string | undefined;
+
+    try {
+      const { data } = await axiosInstance.get(`/v1/super-admin/users/${encodeURIComponent(userId)}`);
+      const d = data?.data ?? data ?? {};
+      const u = d.user ?? d;
+      const st = d.stats ?? {};
+      companyId = u.company_id ? String(u.company_id) : undefined;
+      setLastLoginAt(u.last_login_at || null);
+      setUser((prev) => {
+        const base: UserProfileDetails = prev ?? {
+          id: String(u.id ?? userId),
+          name: "User",
+          email: "",
+          phone: "",
+          role: "User",
+          status: "ACTIVE",
+          plan: "Starter",
+          company: "—",
+          companyDomain: "—",
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        };
+        return {
+          ...base,
+          name: u.name || base.name,
+          email: u.email || base.email,
+          phone: u.phone || base.phone,
+          role: u.role ? (String(u.role).toLowerCase() === "admin" ? "Admin" : "User") : base.role,
+          status: u.status ? String(u.status).toUpperCase() : base.status,
+          plan: u.plan_details?.plan_name || base.plan,
+          company: u.company?.name || u.company_name || base.company,
+          createdAt: u.created_at || base.createdAt,
+          updatedAt: u.updated_at || base.updatedAt,
+        };
+      });
+      setStats((prev) => ({
+        ...prev,
+        totalCampaigns: Number(st.campaigns_count ?? prev.totalCampaigns),
+        totalContacts: Number(st.contacts_count ?? prev.totalContacts),
+        uniqueContacts: Number(st.contacts_count ?? prev.uniqueContacts),
+      }));
+      setError(null);
+    } catch {
+      // Keep whatever the legacy loader found.
+    }
+
+    if (companyId) {
+      try {
+        const { data } = await axiosInstance.get(
+          `/v1/super-admin/companies/${encodeURIComponent(companyId)}/${encodeURIComponent(userId)}/overview`,
+        );
+        const m = (data?.data ?? data)?.stats ?? {};
+        const total = Number(m.total_message ?? 0);
+        const received = Number(m.received_messages ?? 0);
+        setStats((prev) => ({
+          ...prev,
+          totalMessages: total,
+          messagesSent: Math.max(0, total - received),
+          messagesDelivered: Number(m.delivered_messages ?? 0),
+          failedMessages: Number(m.failed_messages ?? 0),
+          messageTemplates: Number(m.message_templates ?? prev.messageTemplates),
+          templates: Number(m.templates ?? prev.templates),
+        }));
+      } catch {}
+    }
+
+    try {
+      const res = await fetchActivity(LOGS_API.userActivity(userId), { page: 1, limit: 1 });
+      const latest = res.rows[0];
+      setLastActivity(latest ? { at: latest.createdAt, description: latest.description } : null);
+    } catch {}
+  }, [userId]);
 
   // Load user data with instant cache + API fallback
   const loadUserData = useCallback(async () => {
@@ -298,7 +387,9 @@ export default function UserProfilePage() {
     } finally {
       setLoading(false);
     }
-  }, [userId]);
+    // Runs after the legacy loader so live numbers always win.
+    await loadLiveData();
+  }, [userId, loadLiveData]);
 
   useEffect(() => {
     loadUserData();
@@ -377,20 +468,23 @@ export default function UserProfilePage() {
       label: "Suspend User",
       icon: UserX,
       variant: "danger",
-      onClick: () => {
-        if (window.confirm(`Are you sure you want to suspend ${user?.name}?`)) {
-          updateUserData({ status: "SUSPENDED" }, "User suspended successfully");
-        }
+      onClick: async () => {
+        const ok = await confirm({
+          title: `Suspend ${user?.name}?`,
+          message: "They won't be able to sign in until the account is activated again.",
+          confirmLabel: "Suspend",
+          tone: "danger",
+        });
+        if (ok) updateUserData({ status: "SUSPENDED" }, "User suspended successfully");
       },
     },
     {
       label: "Activate User",
       icon: UserCheck,
       variant: "secondary",
-      onClick: () => {
-        if (window.confirm(`Are you sure you want to activate ${user?.name}?`)) {
-          updateUserData({ status: "ACTIVE" }, "User activated successfully");
-        }
+      onClick: async () => {
+        const ok = await confirm({ title: `Activate ${user?.name}?`, confirmLabel: "Activate" });
+        if (ok) updateUserData({ status: "ACTIVE" }, "User activated successfully");
       },
     },
     {
@@ -438,23 +532,6 @@ export default function UserProfilePage() {
               <p className="mt-1 text-xl font-semibold tabular-nums text-foreground">{m.val}</p>
             </div>
           ))}
-        </div>
-      );
-    }
-
-    if (activeTab === "Activity Log") {
-      return (
-        <div>
-          <h4 className="mb-4 text-[0.9375rem] font-semibold text-foreground">Activity & Audit History</h4>
-          <ul className="space-y-2 text-sm text-secondary-foreground">
-            <li>• User account created on {formatDate(user.createdAt)}</li>
-            <li>
-              • Last updated on {formatDate(user.updatedAt)} ({timeAgo(user.updatedAt)})
-            </li>
-            <li>
-              • Current account status: <Badge status={user.status} />
-            </li>
-          </ul>
         </div>
       );
     }
@@ -660,7 +737,22 @@ export default function UserProfilePage() {
               </div>
               <div className="bg-surface-muted px-5 py-3">
                 <dt className="text-xs text-muted-foreground">Last Active</dt>
-                <dd className="mt-0.5 text-sm font-medium text-foreground">{timeAgo(user.updatedAt)}</dd>
+                <dd
+                  className="mt-0.5 truncate text-sm font-medium text-foreground"
+                  title={
+                    lastActivity
+                      ? `${formatDateTime(lastActivity.at)} — ${lastActivity.description}`
+                      : lastLoginAt
+                        ? `Last login ${formatDateTime(lastLoginAt)}`
+                        : "No recorded activity"
+                  }
+                >
+                  {lastActivity
+                    ? relativeTime(lastActivity.at)
+                    : lastLoginAt
+                      ? `Login ${relativeTime(lastLoginAt)}`
+                      : "No activity yet"}
+                </dd>
               </div>
             </dl>
           </Card>
@@ -733,7 +825,7 @@ export default function UserProfilePage() {
                 variant="pills"
                 activeTab={activeTab}
                 onChange={(id) => setActiveTab(id as typeof activeTab)}
-                tabs={(["Overview", "Activity Log", "Campaigns", "Plan"] as const).map((tab) => ({
+                tabs={(["Overview", "Campaigns", "Plan"] as const).map((tab) => ({
                   id: tab,
                   label: tab,
                   content: activeTab === tab ? tabContent : null,
@@ -741,8 +833,18 @@ export default function UserProfilePage() {
               />
             </Card>
           </div>
+
+          {/* ── ACTIVITY (full width) ── */}
+          <Card className="mt-4">
+            <CardHeader
+              title="Activity"
+              description="Everything this user did — logins, contacts, campaigns, API requests — plus admin changes made to their account."
+            />
+            <UserLogsPanel userId={userId} />
+          </Card>
         </>
       )}
+      {dialog}
 
       {/* ── MODALS ── */}
       {isEditOpen && modalUserObject && (
