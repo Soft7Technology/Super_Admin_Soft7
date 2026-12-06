@@ -1,5 +1,6 @@
 "use client";
 
+import { WALLET_REFRESH_EVENT } from "@/lib/walletApi";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Fragment, useEffect, useRef, useState } from "react";
@@ -41,7 +42,7 @@ const SEGMENT_LABELS: Record<string, string> = {
   profile: "Profile",
   "support-tickets": "Support Tickets",
   permissions: "Permissions",
-  transactions: "Transactions",
+  transactions: "Platform Wallet",
   "manage-transaction": "Manage Transactions",
   activity: "Activity",
   companies: "Companies",
@@ -118,10 +119,12 @@ export function Topbar({ onOpenNavigation, isMobile = false, adminName = "Admin"
       const localBalance = localStorage.getItem("credit_balance");
       setCreditBalance(localBalance && localBalance !== "null" ? localBalance : "0");
 
+      // Platform wallet (superadmin user wallet); legacy endpoint as a fallback.
       axiosInstance
-        .get("/v1/admin/users/")
-        .then((res) => {
-          const balance = res.data?.data?.credit_balance;
+        .get("/v1/super-admin/wallet")
+        .then((res) => res.data?.data?.balance)
+        .catch(() => axiosInstance.get("/v1/admin/users/").then((res) => res.data?.data?.credit_balance))
+        .then((balance) => {
           const finalBalance = balance === null || balance === undefined ? "0" : String(balance);
           setCreditBalance(finalBalance);
           localStorage.setItem("credit_balance", finalBalance);
@@ -133,7 +136,11 @@ export function Topbar({ onOpenNavigation, isMobile = false, adminName = "Admin"
 
     fetchBalance();
     const pollInterval = setInterval(fetchBalance, 30000);
-    return () => clearInterval(pollInterval);
+    window.addEventListener(WALLET_REFRESH_EVENT, fetchBalance);
+    return () => {
+      clearInterval(pollInterval);
+      window.removeEventListener(WALLET_REFRESH_EVENT, fetchBalance);
+    };
   }, []);
 
   useEffect(() => {

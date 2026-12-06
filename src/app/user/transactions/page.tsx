@@ -1,381 +1,290 @@
 "use client";
 
-import React, { useEffect, useState, useCallback } from "react";
-import { AlertTriangle, RefreshCw, Wallet } from "lucide-react";
-import { axiosInstance } from "@/lib/axiosInstance";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { AlertTriangle, ArrowDownLeft, ArrowUpRight, Landmark, RefreshCw, Wallet } from "lucide-react";
 import { PageContainer, PageHeader } from "@/components/layout";
 import KpiCard from "@/components/admin/KpiCard";
 import Badge from "@/components/ui/Badge";
 import Button from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import EmptyState from "@/components/ui/EmptyState";
-import PaginationControl from "@/components/ui/Pagination";
+import Pagination from "@/components/ui/Pagination";
 import SegmentedControl from "@/components/ui/SegmentedControl";
-import Skeleton from "@/components/ui/Skeleton";
+import Select from "@/components/ui/Select";
 import Table from "@/components/ui/Table";
 import type { Column } from "@/components/ui/Table";
 import { cn } from "@/lib/utils";
+import {
+  PlatformWallet,
+  REFERENCE_TYPES,
+  TimelineMonth,
+  WALLET_REFRESH_EVENT,
+  WalletTransaction,
+  fetchPlatformWallet,
+  fetchWalletTimeline,
+  fetchWalletTransactions,
+  inr,
+  referenceLabel,
+} from "@/lib/walletApi";
 
+const PAGE_SIZE = 25;
 
-/* ── Types ─────────────────────────────────────────────────── */
-interface Transaction {
-  id: string;
-  company_id: string;
-  type: "credit" | "debit" | string;
-  amount: string;
-  balance_before: string;
-  balance_after: string;
-  reference_type: string | null;
-  reference_id: string | null;
-  description: string;
-  created_by: string;
-  meta_data: unknown;
-  created_at: string;
-  company_name: string | null;
-  user_id: string | null;
-  email: string | null;
+type TypeFilter = "all" | "credit" | "debit";
+
+function formatDate(raw: string) {
+  const d = new Date(raw);
+  if (isNaN(d.getTime())) return raw || "—";
+  return d.toLocaleString("en-IN", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
 }
 
-interface Pagination {
-  page: number;
-  limit: number;
-  total: number;
-  totalPages: number;
-  hasNextPage: boolean;
-  hasPreviousPage: boolean;
-}
+export default function PlatformWalletPage() {
+  const thisYear = new Date().getUTCFullYear();
+  const [tick, setTick] = useState(0);
 
-/**
- * Actual API response shape:
- * {
- *   success: boolean,
- *   message: string,
- *   data: {
- *     data: Transaction[],
- *     pagination: Pagination
- *   },
- *   meta: { timestamp: string }
- * }
- */
-interface ApiResponse {
-  success: boolean;
-  message: string;
-  data: {
-    data: Transaction[];
-    pagination: Pagination;
-  };
-  meta: { timestamp: string };
-}
+  // ── wallet + timeline ──
+  const [wallet, setWallet] = useState<PlatformWallet | null>(null);
+  const [walletError, setWalletError] = useState<string | null>(null);
+  const year = thisYear;
+  const [months, setMonths] = useState<TimelineMonth[]>([]);
+  const [timelineLoading, setTimelineLoading] = useState(true); // feeds the yearly KPI cards
 
-type FilterType = "all" | "credit" | "debit";
-
-/* ── Constants ─────────────────────────────────────────────── */
-const FILTERS: { label: string; value: FilterType }[] = [
-  { label: "All", value: "all" },
-  { label: "Credit", value: "credit" },
-  { label: "Debit", value: "debit" },
-];
-
-const LIMIT = 50;
-const TRANSACTIONS_API = "/v1/admin/credits/transactions";
-
-/* ── API helpers ───────────────────────────────────────────── */
-async function fetchTransactionsApi(
-  type: "credit" | "debit",
-  page: number,
-  limit: number
-): Promise<{ transactions: Transaction[]; pagination: Pagination }> {
-  const response = await axiosInstance.get<ApiResponse>(TRANSACTIONS_API, {
-    params: { limit, page, type },
-  });
-
-  // Actual shape: response.data.data.data (axios wraps in .data, then our API wraps in data: { data: [] })
-  const payload = response?.data?.data;
-  const transactions: Transaction[] = Array.isArray(payload?.data)
-    ? payload.data
-    : [];
-  const pagination: Pagination = payload?.pagination ?? {
-    page: 1,
-    limit,
-    total: transactions.length,
-    totalPages: 1,
-    hasNextPage: false,
-    hasPreviousPage: false,
-  };
-
-  return { transactions, pagination };
-}
-
-async function fetchAllTransactions(
-  page: number,
-  limit: number
-): Promise<{ transactions: Transaction[]; pagination: Pagination }> {
-  const [creditResult, debitResult] = await Promise.all([
-    fetchTransactionsApi("credit", page, limit),
-    fetchTransactionsApi("debit", page, limit),
-  ]);
-
-  const merged = [
-    ...creditResult.transactions,
-    ...debitResult.transactions,
-  ].sort(
-    (a, b) =>
-      new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
-  );
-
-  // Combine pagination totals for "all" view
-  const combinedPagination: Pagination = {
-    page,
-    limit,
-    total: creditResult.pagination.total + debitResult.pagination.total,
-    totalPages: Math.max(
-      creditResult.pagination.totalPages,
-      debitResult.pagination.totalPages
-    ),
-    hasNextPage:
-      creditResult.pagination.hasNextPage ||
-      debitResult.pagination.hasNextPage,
-    hasPreviousPage:
-      creditResult.pagination.hasPreviousPage ||
-      debitResult.pagination.hasPreviousPage,
-  };
-
-  return { transactions: merged, pagination: combinedPagination };
-}
-
-function extractErrorMessage(err: unknown): string {
-  if (err && typeof err === "object" && "response" in err) {
-    const axiosErr = err as {
-      response?: { status?: number; data?: { message?: string } };
-      message?: string;
-    };
-    if (axiosErr.response?.status === 404)
-      return "Endpoint not found (404). Check the API path.";
-    if (axiosErr.response?.data?.message)
-      return axiosErr.response.data.message;
-    if (axiosErr.message) return axiosErr.message;
-  }
-  if (err instanceof Error) return err.message;
-  return "Failed to load transactions.";
-}
-
-/* ── Component ─────────────────────────────────────────────── */
-export default function TransactionsPage() {
-  const [transactions, setTransactions] = useState<Transaction[]>([]);
-  const [pagination, setPagination] = useState<Pagination | null>(null);
+  // ── history ──
+  const [typeFilter, setTypeFilter] = useState<TypeFilter>("all");
+  const [refType, setRefType] = useState("");
+  const [rows, setRows] = useState<WalletTransaction[]>([]);
+  const [total, setTotal] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [filter, setFilter] = useState<FilterType>("all");
-  const [page, setPage] = useState(1);
-  const [walletBalance, setWalletBalance] = useState<number | null>(null);
-const [balanceLoading, setBalanceLoading] = useState(true);
 
-  /* ── Fetch ─────────────────────────────────────────────────── */
-  const fetchTransactions = useCallback(
-    async (currentFilter: FilterType, currentPage: number) => {
-      setLoading(true);
-      setError(null);
-      try {
-        let result: { transactions: Transaction[]; pagination: Pagination };
+  const refresh = useCallback(() => setTick((t) => t + 1), []);
 
-        if (currentFilter === "all") {
-          result = await fetchAllTransactions(currentPage, LIMIT);
-        } else {
-          result = await fetchTransactionsApi(
-            currentFilter,
-            currentPage,
-            LIMIT
-          );
-        }
-
-        setTransactions(result.transactions);
-        setPagination(result.pagination);
-      } catch (err: unknown) {
-        setError(extractErrorMessage(err));
-        setTransactions([]);
-        setPagination(null);
-      } finally {
-        setLoading(false);
-      }
-    },
-    []
-  );
+  // Refetch when a transfer happens elsewhere (e.g. Add Credit on Manage Companies).
+  useEffect(() => {
+    window.addEventListener(WALLET_REFRESH_EVENT, refresh);
+    return () => window.removeEventListener(WALLET_REFRESH_EVENT, refresh);
+  }, [refresh]);
 
   useEffect(() => {
-    fetchTransactions(filter, page);
-  }, [filter, page, fetchTransactions]);
-  
-useEffect(() => {
-  const fetchBalance = async () => {
-    try {
-      setBalanceLoading(true);
+    let alive = true;
+    fetchPlatformWallet()
+      .then((w) => alive && (setWallet(w), setWalletError(null)))
+      .catch((e) => alive && setWalletError(e?.response?.data?.message || "Couldn't load the platform wallet"));
+    return () => {
+      alive = false;
+    };
+  }, [tick]);
 
-      const res = await axiosInstance.get("/v1/admin/users/");
+  useEffect(() => {
+    let alive = true;
+    setTimelineLoading(true);
+    fetchWalletTimeline(year)
+      .then((m) => alive && setMonths(m))
+      .catch(() => alive && setMonths([]))
+      .finally(() => alive && setTimelineLoading(false));
+    return () => {
+      alive = false;
+    };
+  }, [year, tick]);
 
-      const balance =
-        res.data?.data?.credit_balance ?? 0;
+  // Page resets to 1 whenever a filter changes.
+  const filterKey = JSON.stringify([typeFilter, refType]);
+  const [pageState, setPageState] = useState({ key: filterKey, page: 1 });
+  const page = pageState.key === filterKey ? pageState.page : 1;
 
-      setWalletBalance(Number(balance));
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setBalanceLoading(false);
-    }
-  };
+  useEffect(() => {
+    let alive = true;
+    setLoading(true);
+    setError(null);
+    fetchWalletTransactions({
+      page,
+      limit: PAGE_SIZE,
+      type: typeFilter === "all" ? undefined : typeFilter,
+      reference_type: refType || undefined,
+    })
+      .then((res) => {
+        if (!alive) return;
+        setRows(res.rows);
+        setTotal(res.total);
+        setTotalPages(res.totalPages);
+      })
+      .catch((e) => {
+        if (!alive) return;
+        setRows([]);
+        setTotal(0);
+        setError(e?.response?.data?.message || e?.message || "Couldn't load wallet history");
+      })
+      .finally(() => alive && setLoading(false));
+    return () => {
+      alive = false;
+    };
+  }, [page, typeFilter, refType, tick]);
 
-  fetchBalance();
+  // Year totals come from the timeline endpoint — never summed from one page of rows.
+  const yearTotals = useMemo(
+    () =>
+      months.reduce(
+        (acc, m) => ({ credits: acc.credits + m.credits, debits: acc.debits + m.debits, count: acc.count + m.transactions }),
+        { credits: 0, debits: 0, count: 0 },
+      ),
+    [months],
+  );
 
-  const interval = setInterval(fetchBalance, 30000);
-
-  return () => clearInterval(interval);
-}, []);
-  /* ── Filter change resets to page 1 ───────────────────────── */
-  const handleFilterChange = (newFilter: FilterType) => {
-    setFilter(newFilter);
-    setPage(1);
-  };
-
-  /* ── Formatters ──────────────────────────────────────────── */
-  const formatCurrency = (val: string | number) =>
-    Number(val).toLocaleString("en-IN", {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    });
-
-  const formatDate = (dateString: string) => {
-    try {
-      const d = new Date(dateString);
-      return isNaN(d.getTime())
-        ? dateString
-        : d.toLocaleString("en-US", {
-            month: "short",
-            day: "2-digit",
-            year: "numeric",
-            hour: "2-digit",
-            minute: "2-digit",
-            hour12: false,
-          });
-    } catch {
-      return dateString;
-    }
-  };
-
-  const formatReferenceType = (ref: string | null) =>
-    ref
-      ? ref.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())
-      : "—";
-
-  const safeTransactions = Array.isArray(transactions) ? transactions : [];
-
-  const columns: Column<Transaction>[] = [
+  const columns: Column<WalletTransaction>[] = [
     {
-      key: "created_at",
+      key: "date",
       header: "Date",
-      render: (tx) => <span className="whitespace-nowrap text-muted-foreground">{formatDate(tx.created_at)}</span>,
+      render: (t) => <span className="whitespace-nowrap text-secondary-foreground">{formatDate(t.createdAt)}</span>,
     },
     {
-      key: "company_name",
+      key: "company",
       header: "Company",
-      render: (tx) => <span className="font-medium text-foreground">{tx.company_name ?? "—"}</span>,
+      render: (t) => (
+        <span className="block max-w-[12rem] truncate font-medium text-foreground" title={t.companyId}>
+          {t.companyName || (t.companyId ? `${t.companyId.slice(0, 8)}…` : "—")}
+        </span>
+      ),
     },
     {
       key: "type",
       header: "Type",
-      render: (tx) => (
-        <Badge variant={tx.type === "credit" ? "success" : "error"} dot className="capitalize">
-          {tx.type}
-        </Badge>
-      ),
+      render: (t) =>
+        t.type === "credit" ? (
+          <Badge variant="success">
+            <ArrowDownLeft size={12} className="mr-1" /> Credit
+          </Badge>
+        ) : (
+          <Badge variant="error">
+            <ArrowUpRight size={12} className="mr-1" /> Debit
+          </Badge>
+        ),
     },
     {
-      key: "reference_type",
+      key: "reference",
       header: "Reference",
-      render: (tx) => <span className="text-secondary-foreground">{formatReferenceType(tx.reference_type)}</span>,
+      render: (t) => (
+        <div className="leading-tight">
+          <div className="text-[0.8125rem] text-foreground">{referenceLabel(t.referenceType)}</div>
+          {t.referenceId && (
+            <div className="font-mono text-[0.6875rem] text-muted-foreground" title={t.referenceId}>
+              {t.referenceId.length > 14 ? `${t.referenceId.slice(0, 8)}…${t.referenceId.slice(-4)}` : t.referenceId}
+            </div>
+          )}
+        </div>
+      ),
     },
     {
       key: "amount",
       header: "Amount",
       align: "right",
-      render: (tx) => {
-        const isCredit = tx.type === "credit";
-        return (
-          <span className={cn("font-semibold tabular-nums", isCredit ? "text-success" : "text-error")}>
-            {isCredit ? "+" : "−"}₹{formatCurrency(Math.abs(Number(tx.amount)))}
-          </span>
-        );
-      },
+      render: (t) => (
+        <span className={cn("font-semibold tabular-nums", t.type === "credit" ? "text-success" : "text-error")}>
+          {t.type === "credit" ? "+" : "−"}
+          {inr(t.amount)}
+        </span>
+      ),
     },
     {
-      key: "balance_after",
+      key: "balance",
       header: "Balance After",
       align: "right",
-      render: (tx) => <span className="tabular-nums text-foreground">₹{formatCurrency(tx.balance_after)}</span>,
+      render: (t) => <span className="tabular-nums text-secondary-foreground">{inr(t.balanceAfter)}</span>,
     },
     {
       key: "description",
       header: "Description",
-      render: (tx) => (
-        <span className="block max-w-xs truncate text-secondary-foreground" title={tx.description}>
-          {tx.description}
+      render: (t) => (
+        <span className="block max-w-[22rem] truncate text-secondary-foreground" title={t.description}>
+          {t.description || "—"}
         </span>
       ),
     },
   ];
 
-  /* ── Render ──────────────────────────────────────────────── */
+
   return (
     <PageContainer>
-      <PageHeader title="Transaction History" description="Track all credit and debit activity in one place" />
+      <PageHeader
+        title="Platform Wallet"
+        description="Fee income into the superadmin wallet and credits transferred out to companies."
+        actions={
+          <Button variant="outline" leftIcon={<RefreshCw size={15} className={cn(loading && "animate-spin")} />} onClick={refresh}>
+            Refresh
+          </Button>
+        }
+      />
 
-      {/* Wallet balance */}
-      <div className="mb-6 max-w-sm">
+      {walletError && (
+        <div className="mb-4 flex items-center gap-2 rounded-lg border border-error-border bg-error-bg px-4 py-3 text-sm text-error">
+          <AlertTriangle size={16} /> {walletError}
+        </div>
+      )}
+
+      <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <KpiCard
-          label="Current Wallet Balance"
-          value={
-            balanceLoading ? (
-              <Skeleton className="h-7 w-32 rounded-md" />
-            ) : (
-              `₹${walletBalance !== null ? formatCurrency(walletBalance) : "—"}`
-            )
-          }
+          label="Wallet balance"
+          value={wallet ? inr(wallet.balance) : "…"}
           icon={<Wallet size={18} />}
+          hint="Includes opening balance and older receipts"
+        />
+        <KpiCard
+          label="Platform fee income"
+          value={wallet ? inr(wallet.platformFeeTotal) : "…"}
+          icon={<Landmark size={18} />}
+          tone="success"
+          hint="All recorded fees, all time"
+        />
+        <KpiCard
+          label={`Credits in · ${year}`}
+          value={timelineLoading ? "…" : inr(yearTotals.credits)}
+          icon={<ArrowDownLeft size={18} />}
+          tone="info"
+          hint={`${yearTotals.count.toLocaleString("en-IN")} transactions`}
+        />
+        <KpiCard
+          label={`Transfers out · ${year}`}
+          value={timelineLoading ? "…" : inr(yearTotals.debits)}
+          icon={<ArrowUpRight size={18} />}
+          tone="warning"
+          hint="Credits sent to companies"
         />
       </div>
 
-      {/* Filter + count */}
-      <div className="mb-4 flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-        <SegmentedControl<FilterType>
-          aria-label="Filter by type"
-          value={filter}
-          onChange={handleFilterChange}
-          options={FILTERS.map((opt) => ({
-            value: opt.value,
-            label: opt.label,
-            icon:
-              opt.value === "all" ? undefined : (
-                <span
-                  className={cn("h-1.5 w-1.5 rounded-full", opt.value === "credit" ? "bg-success" : "bg-error")}
-                  aria-hidden
-                />
-              ),
-          }))}
-        />
-        {!loading && !error && pagination && (
-          <p className="text-sm text-muted-foreground">
-            {pagination.total} transaction{pagination.total !== 1 ? "s" : ""}
-          </p>
-        )}
-      </div>
+      {/* HISTORY */}
+      <Card padding="sm" className="mb-4">
+        <div className="flex flex-wrap items-center gap-3">
+          <SegmentedControl<TypeFilter>
+            aria-label="Filter by type"
+            value={typeFilter}
+            onChange={setTypeFilter}
+            options={[
+              { value: "all", label: "All" },
+              { value: "credit", label: "Credits" },
+              { value: "debit", label: "Debits" },
+            ]}
+          />
+          <Select
+            aria-label="Filter by reference"
+            wrapperClassName="w-56"
+            value={refType}
+            onChange={(e) => setRefType(e.target.value)}
+            options={[{ value: "", label: "All references" }, ...REFERENCE_TYPES.map((r) => ({ value: r.value, label: r.label }))]}
+          />
+          <span className="ml-auto whitespace-nowrap text-sm text-muted-foreground">
+            {loading ? "…" : `${total.toLocaleString("en-IN")} transactions`}
+          </span>
+        </div>
+      </Card>
 
       {error && !loading ? (
         <Card padding="none">
           <EmptyState
             icon={<AlertTriangle size={20} />}
-            title="Could not load transactions"
+            title="Couldn't load wallet history"
             description={error}
             action={
-              <Button variant="secondary" leftIcon={<RefreshCw size={15} />} onClick={() => fetchTransactions(filter, page)}>
-                Try again
+              <Button variant="secondary" leftIcon={<RefreshCw size={15} />} onClick={refresh}>
+                Retry
               </Button>
             }
           />
@@ -383,24 +292,24 @@ useEffect(() => {
       ) : (
         <Table
           columns={columns}
-          data={safeTransactions}
-          rowKey={(tx) => tx.id}
+          data={rows}
+          rowKey={(t) => t.id}
           loading={loading}
-          emptyMessage={`No ${filter !== "all" ? filter : ""} transactions found`}
-          emptyDescription={filter !== "all" ? 'Try switching the filter to "All"' : undefined}
+          maxHeight="60vh"
+          emptyMessage="No transactions"
+          emptyDescription="Try other filters."
         />
       )}
 
-      {/* Pagination */}
-      {!loading && !error && pagination && pagination.totalPages > 1 && (
-        <PaginationControl
+      {!loading && !error && totalPages > 1 && (
+        <Pagination
           className="mt-4"
-          currentPage={pagination.page}
-          totalPages={pagination.totalPages}
-          totalItems={pagination.total}
-          itemsPerPage={pagination.limit}
+          currentPage={page}
+          totalPages={totalPages}
+          totalItems={total}
+          itemsPerPage={PAGE_SIZE}
           showInfo
-          onPageChange={setPage}
+          onPageChange={(p) => setPageState({ key: filterKey, page: p })}
         />
       )}
     </PageContainer>

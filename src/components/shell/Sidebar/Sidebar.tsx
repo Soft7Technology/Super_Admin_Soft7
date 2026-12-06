@@ -55,7 +55,7 @@ const NAV_SECTIONS: { title: string; items: NavEntry[] }[] = [
     items: [
       { type: "link", label: "Manage Companies", href: "/user/manage-companies", icon: <Building2 size={ICON} /> },
       { type: "link", label: "All User", href: "/user/all-user", icon: <Users size={ICON} /> },
-      { type: "link", label: "Transactions", href: "/user/transactions", icon: <Receipt size={ICON} /> },
+      { type: "link", label: "Platform Wallet", href: "/user/transactions", icon: <Receipt size={ICON} /> },
       { type: "link", label: "Fees & Add-ons", href: "/user/billing", icon: <Wallet size={ICON} /> },
     ],
   },

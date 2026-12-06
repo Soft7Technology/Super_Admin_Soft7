@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ChangeEvent } from "react";
 
 import { axiosInstance } from "@/lib/axiosInstance";
@@ -45,6 +45,8 @@ import type { Column } from "@/components/ui/Table";
 import Textarea from "@/components/ui/Textarea";
 import { cn } from "@/lib/utils";
 import { ColumnPicker } from "@/components/admin/ColumnPicker";
+import { fetchPlatformWallet, inr, notifyWalletChanged, transferToCompany } from "@/lib/walletApi";
+import type { TransferResult } from "@/lib/walletApi";
 import type { PickableColumn } from "@/components/admin/ColumnPicker";
 import { phoneButtonStyle, phoneDropdownStyle, phoneInputStyle } from "./phoneInputStyles";
 
@@ -592,76 +594,119 @@ function AddCreditModal({
 }) {
   const [amount, setAmount] = useState("");
   const [description, setDescription] = useState("Top-up credits");
-
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [platformBalance, setPlatformBalance] = useState<number | null>(null);
+  const [result, setResult] = useState<TransferResult | null>(null);
 
-  const handleAddCredit = async () => {
+  // One request_id per (amount, reason). Retrying the same transfer reuses it, so an
+  // ambiguous failure can never move the money twice. Changing either starts a new transfer.
+  const attemptRef = useRef<{ key: string; id: string } | null>(null);
+
+  useEffect(() => {
+    fetchPlatformWallet()
+      .then((w) => setPlatformBalance(w.balance))
+      .catch(() => setPlatformBalance(null));
+  }, []);
+
+  const parsed = /^\d+(\.\d{1,2})?$/.test(amount.trim()) ? Number(amount) : NaN;
+  const amountStr = Number.isFinite(parsed) ? parsed.toFixed(2) : "";
+  const insufficient = platformBalance !== null && Number.isFinite(parsed) && parsed > platformBalance;
+
+  const handleTransfer = async () => {
     setErr(null);
-
-    const numAmount = Number(amount);
-
-    if (!amount.trim() || Number.isNaN(numAmount)) {
-      setErr("Please enter a valid amount.");
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      setErr("Enter an amount greater than ₹0 with at most 2 decimals.");
       return;
     }
-
-    if (numAmount <= 0) {
-      setErr("Amount must be greater than 0.");
+    if (insufficient) {
+      setErr(`Your platform wallet only has ${inr(platformBalance!)}.`);
       return;
     }
+    const reason = description.trim() || "Top-up credits";
+    const key = `${amountStr}|${reason}`;
+    if (attemptRef.current?.key !== key) attemptRef.current = { key, id: crypto.randomUUID() };
 
     try {
       setLoading(true);
-
-      const requestId = crypto.randomUUID();
-
-      const response = await axiosInstance.post(
-        `/v1/super-admin/companies/${company.id}/credits`,
-        {
-          amount: numAmount,
-          request_id: requestId,
-          reason: description.trim() || "Top-up credits",
-        },
-      );
-
-      const data = response.data;
-
-      if (!data?.success) {
-        setErr(
-          data?.message || data?.error?.message || "Failed to add credit.",
-        );
-        return;
-      }
-
-      toast.success("Credit added successfully");
-
+      const res = await transferToCompany(company.id, { amount: amountStr, reason, requestId: attemptRef.current.id });
+      setResult(res);
+      if (res.platformBalanceAfter !== null) setPlatformBalance(res.platformBalanceAfter);
+      toast.success(res.replayed ? "This transfer was already completed" : `${inr(parsed)} sent to ${company.name}`);
+      notifyWalletChanged();
       await onSuccess();
-      onClose();
     } catch (error: any) {
-      console.error("ADD CREDIT ERROR =>", error);
-
-      setErr(getApiError(error, "Failed to add credit"));
+      const status = error?.response?.status;
+      const msg = getApiError(error, "Transfer failed");
+      setErr(
+        status === 400 && /insufficient|balance/i.test(msg)
+          ? `Insufficient platform balance. ${msg}`
+          : !error?.response
+            ? "Network error — the transfer may or may not have gone through. Press Transfer again to safely retry the same transfer."
+            : msg,
+      );
+      // Refresh the source balance so the user sees the real number.
+      fetchPlatformWallet().then((w) => setPlatformBalance(w.balance)).catch(() => {});
     } finally {
       setLoading(false);
     }
   };
+
+  if (result) {
+    return (
+      <Modal
+        isOpen
+        onClose={onClose}
+        size="sm"
+        title={result.replayed ? "Already transferred" : "Transfer complete"}
+        footer={<Button onClick={onClose}>Done</Button>}
+      >
+        <div className="space-y-3 text-sm">
+          <div className="rounded-lg border border-success-border bg-success-bg p-4 text-center">
+            <div className="text-xs text-secondary-foreground">Sent to {company.name}</div>
+            <div className="mt-1 text-2xl font-semibold tabular-nums text-foreground">{inr(parsed)}</div>
+          </div>
+          <dl className="grid grid-cols-2 gap-3">
+            <div className="rounded-lg border border-border-subtle bg-surface-muted p-3">
+              <dt className="text-xs text-muted-foreground">Company balance</dt>
+              <dd className="mt-0.5 font-semibold tabular-nums text-foreground">{inr(result.companyBalanceAfter)}</dd>
+            </div>
+            <div className="rounded-lg border border-border-subtle bg-surface-muted p-3">
+              <dt className="text-xs text-muted-foreground">Your platform wallet</dt>
+              <dd className="mt-0.5 font-semibold tabular-nums text-foreground">
+                {result.platformBalanceAfter !== null ? inr(result.platformBalanceAfter) : "—"}
+              </dd>
+            </div>
+          </dl>
+          <p className="text-xs text-muted-foreground">
+            Transfer ID <span className="font-mono">{result.transferId || attemptRef.current?.id}</span> links the platform
+            debit and the company credit.
+          </p>
+        </div>
+      </Modal>
+    );
+  }
 
   return (
     <Modal
       isOpen
       onClose={onClose}
       size="sm"
-      title="Add Credit"
-      description={`Top up ${company.name}'s balance`}
+      title="Transfer credit"
+      description={`Move funds from your platform wallet to ${company.name}.`}
       closeOnOverlayClick={false}
       footer={
         <>
           <Button variant="secondary" onClick={onClose} disabled={loading}>
             Cancel
           </Button>
-          <Button onClick={handleAddCredit} isLoading={loading} leftIcon={<Wallet size={15} />}>
-            Add Credit
+          <Button
+            onClick={handleTransfer}
+            isLoading={loading}
+            disabled={!amountStr || parsed <= 0 || insufficient}
+            leftIcon={<Wallet size={15} />}
+          >
+            {amountStr && parsed > 0 ? `Transfer ${inr(parsed)}` : "Transfer"}
           </Button>
         </>
       }
@@ -669,37 +714,51 @@ function AddCreditModal({
       <div className="space-y-4">
         {err && <Alert variant="error" message={err} onClose={() => setErr(null)} />}
 
-        <Input label="Company" value={company.name} disabled />
+        <div className="grid grid-cols-2 gap-3 text-sm">
+          <div className="rounded-lg border border-border-subtle bg-surface-muted p-3">
+            <div className="text-xs text-muted-foreground">From · platform wallet</div>
+            <div className="mt-0.5 font-semibold tabular-nums text-foreground">
+              {platformBalance === null ? "…" : inr(platformBalance)}
+            </div>
+            {amountStr && parsed > 0 && platformBalance !== null && !insufficient && (
+              <div className="text-xs tabular-nums text-muted-foreground">→ {inr(platformBalance - parsed)}</div>
+            )}
+          </div>
+          <div className="rounded-lg border border-border-subtle bg-surface-muted p-3">
+            <div className="truncate text-xs text-muted-foreground">To · {company.name}</div>
+            <div className="mt-0.5 font-semibold tabular-nums text-foreground">{formatCredit(company.creditBalance)}</div>
+            {amountStr && parsed > 0 && (
+              <div className="text-xs tabular-nums text-muted-foreground">
+                → {inr(Number(company.creditBalance || 0) + parsed)}
+              </div>
+            )}
+          </div>
+        </div>
 
         <Input
-          label="Current Balance"
-          value={formatCredit(company.creditBalance)}
-          disabled
-        />
-
-        <Input
-          label="Amount to Add"
+          label="Amount (INR)"
           required
-          type="number"
-          min="1"
-          step="0.01"
-          placeholder="Enter amount"
+          inputMode="decimal"
+          leftIcon={<span className="text-sm">₹</span>}
+          placeholder="500.00"
           value={amount}
           onChange={(e) => {
             setAmount(e.target.value);
             setErr(null);
           }}
+          error={insufficient ? `More than your platform balance (${inr(platformBalance!)})` : undefined}
         />
 
         <Input
-          label="Description"
+          label="Reason"
           type="text"
-          placeholder="e.g. Top-up credits"
+          placeholder="e.g. December company funding"
           value={description}
           onChange={(e) => {
             setDescription(e.target.value);
             setErr(null);
           }}
+          helperText="Shown in both the company's and your wallet history."
         />
       </div>
     </Modal>
@@ -1163,7 +1222,7 @@ export default function ManageCompanies() {
           />
           <IconButton
             size="sm"
-            aria-label="Add Credit"
+            aria-label="Transfer credit"
             icon={<Wallet size={15} />}
             onClick={() => setCreditCompany(company)}
           />
