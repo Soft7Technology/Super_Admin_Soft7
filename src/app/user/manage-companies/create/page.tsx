@@ -31,6 +31,7 @@ export default function CreateCompanyPage() {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [businessId, setBusinessId] = useState("");
+  const [domainName, setDomainName] = useState("admin.soft7.in");
   const [reason, setReason] = useState("");
 
   // Admin
@@ -86,12 +87,30 @@ export default function CreateCompanyPage() {
       return;
     }
 
+    const normalizedDomain = domainName
+      .trim()
+      .toLowerCase()
+      .replace(/^https?:\/\//, "")
+      .replace(/\/.*$/, "");
+
+    if (!normalizedDomain) {
+      setErr("Domain name is required.");
+      return;
+    }
+
+    const domainRegex = /^(?!-)[a-z0-9-]+(\.[a-z0-9-]+)+$/;
+
+    if (!domainRegex.test(normalizedDomain)) {
+      setErr("Please enter a valid domain name (e.g. admin.soft7.in).");
+      return;
+    }
+
     if (!reason.trim()) {
       setErr("Reason is required.");
       return;
     }
 
-  
+
     if (!adminName.trim()) {
       setErr("Admin name is required.");
       return;
@@ -142,11 +161,13 @@ export default function CreateCompanyPage() {
       email: email.trim(),
       phone: phone.trim(),
       business_id: businessId.trim(),
+      domain_name: normalizedDomain,
       user: {
         name: adminName.trim(),
         email: adminEmail.trim(),
         phone: adminPhone.trim(),
         password,
+        domain_name: normalizedDomain,
       },
       reason: reason.trim(),
     };
@@ -273,6 +294,15 @@ export default function CreateCompanyPage() {
               placeholder="BUSINESS123"
               value={businessId}
               onChange={(e) => setBusinessId(e.target.value)}
+            />
+
+            <Input
+              wrapperClassName="sm:col-span-2"
+              label="Domain Name"
+              required
+              placeholder="admin.soft7.in"
+              value={domainName}
+              onChange={(e) => setDomainName(e.target.value)}
             />
 
             <Textarea
