@@ -397,16 +397,32 @@ function SecurityTab({ profile }: { profile: ProfileData | null }) {
   const strengthLabel = ["", "Weak", "Fair", "Good", "Strong"][strength];
   const strengthColor = ["", "var(--pf-danger)", "var(--pf-warn)", "var(--pf-info)", "var(--pf-success)"][strength];
 
-  const savePwd = () => {
+  const savePwd = async () => {
+    if (pwdSaving) return;
     if (!curPwd.trim())     { setPwdErr("Current password is required."); return; }
     if (newPwd.length < 8)  { setPwdErr("New password must be at least 8 characters."); return; }
     if (newPwd !== confPwd) { setPwdErr("Passwords do not match."); return; }
     setPwdErr(""); setPwdSaving(true);
-    setTimeout(() => {
-      setPwdSaving(false); setPwdSaved(true);
+    try {
+      await axiosInstance.post("/v1/auth/change-password", {
+        current_password: curPwd,
+        new_password: newPwd,
+      });
+      setPwdSaved(true);
       setCurPwd(""); setNewPwd(""); setConfPwd("");
       setTimeout(() => setPwdSaved(false), 2500);
-    }, 1000);
+    } catch (error: any) {
+      const responseMessage = error?.response?.data?.message;
+      const responseDetail = error?.response?.data?.detail;
+      setPwdErr(
+        (typeof responseMessage === "string" && responseMessage) ||
+        (typeof responseDetail === "string" && responseDetail) ||
+        error?.message ||
+        "Unable to change password. Please try again."
+      );
+    } finally {
+      setPwdSaving(false);
+    }
   };
 
   // Last login info from API
@@ -441,7 +457,7 @@ function SecurityTab({ profile }: { profile: ProfileData | null }) {
           <div className="pf-card__desc">Use a strong, unique password you don't use elsewhere.</div>
         </div>
         <div className="pf-card__body">
-          <form onSubmit={e => { e.preventDefault(); savePwd(); }} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+          <form onSubmit={e => { e.preventDefault(); void savePwd(); }} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
             <Inp
               label="Current Password"
               value={curPwd}
@@ -483,7 +499,7 @@ function SecurityTab({ profile }: { profile: ProfileData | null }) {
             </div>
             {pwdErr && <div className="pf-pwd-err">{pwdErr}</div>}
             <div className="pf-btn-row">
-              <button type="submit" className={`pf-btn-pwd ${pwdSaved ? "pf-btn-pwd--saved" : ""}`}>
+              <button type="submit" disabled={pwdSaving} className={`pf-btn-pwd ${pwdSaved ? "pf-btn-pwd--saved" : ""}`}>
                 {pwdSaving ? <Spinner size="sm" text="Updating…" /> : pwdSaved ? <><Check size={14} /> Updated!</> : <><Lock size={14} /> Update Password</>}
               </button>
             </div>
