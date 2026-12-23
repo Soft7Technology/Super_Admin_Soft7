@@ -21,4 +21,5 @@ export const SEARCH_DIRECTORY: SearchEntry[] = [
   { title: "Support Tickets", subtitle: "Page", route: "/user/support-tickets" },
   { title: "Permissions", subtitle: "Page", route: "/user/permissions" },
   { title: "Transactions", subtitle: "Page", route: "/user/transactions" },
+  { title: "AI Credits", subtitle: "Page", route: "/user/ai-billing" },
 ];

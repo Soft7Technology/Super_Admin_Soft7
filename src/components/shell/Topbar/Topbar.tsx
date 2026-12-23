@@ -45,6 +45,7 @@ const SEGMENT_LABELS: Record<string, string> = {
   transactions: "Platform Wallet",
   "manage-transaction": "Manage Transactions",
   activity: "Activity",
+  "ai-billing": "AI Credits",
   companies: "Companies",
   users: "Users",
   create: "Create",

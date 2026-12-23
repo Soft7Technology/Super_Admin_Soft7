@@ -24,6 +24,7 @@ export const REFERENCE_TYPES: { value: string; label: string; direction: "in" | 
   { value: "subscription_commission", label: "Subscription commission", direction: "in" },
   { value: "subscription_extension", label: "Subscription extension", direction: "in" },
   { value: "plan_addon", label: "Add-on purchase", direction: "in" },
+  { value: "ai_credit_pack", label: "AI credit pack", direction: "in" },
   { value: "superadmin_transfer", label: "Transfer to company", direction: "out" },
 ];
 

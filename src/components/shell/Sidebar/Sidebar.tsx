@@ -14,6 +14,7 @@ import {
   Settings,
   Shield,
   ShieldCheck,
+  Sparkles,
   TicketPercent,
   UserCircle,
   Users,
@@ -57,6 +58,7 @@ const NAV_SECTIONS: { title: string; items: NavEntry[] }[] = [
       { type: "link", label: "All User", href: "/user/all-user", icon: <Users size={ICON} /> },
       { type: "link", label: "Platform Wallet", href: "/user/transactions", icon: <Receipt size={ICON} /> },
       { type: "link", label: "Fees & Add-ons", href: "/user/billing", icon: <Wallet size={ICON} /> },
+      { type: "link", label: "AI Credits", href: "/user/ai-billing", icon: <Sparkles size={ICON} /> },
     ],
   },
   {

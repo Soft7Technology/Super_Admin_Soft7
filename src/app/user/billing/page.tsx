@@ -14,6 +14,7 @@ import {
   RefreshCw,
   Save,
   Search,
+  Sparkles,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import KpiCard from "@/components/admin/KpiCard";
@@ -33,6 +34,16 @@ import Table from "@/components/ui/Table";
 import type { Column } from "@/components/ui/Table";
 import Textarea from "@/components/ui/Textarea";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
+import {
+  AiPack,
+  aiError,
+  fetchAiPacks,
+  fetchAiSettings,
+  formatInt,
+  isVersionConflict,
+  updateAiPack,
+} from "@/lib/aiBillingApi";
+import { useAiPackForm } from "@/app/user/ai-billing/components/PacksTab";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // API
@@ -63,7 +74,26 @@ interface Addon {
   units: number;
   price_paise: number;
   active: boolean;
+  /** Set for AI credit packs, which live in the AI billing catalog (units = credits). */
+  ai?: AiPack;
 }
+
+/** Not a plan feature: the dropdown value that turns the pack into an AI credit pack. */
+const AI_CREDITS = "__ai_credits__";
+
+type AiCatalog = { creditsPerPaise: number; enabled: boolean };
+
+const aiPackRow = (p: AiPack): Addon => ({
+  id: `ai:${p.id}`,
+  name: p.name,
+  feature_key: AI_CREDITS,
+  units: p.credits,
+  price_paise: p.wholesale_price_paise,
+  active: p.active,
+  ai: p,
+});
+
+type AddonModalState = { mode: "create" } | { mode: "edit"; addon: Addon };
 
 function unwrap(json: any): any {
   return json?.data ?? json;
@@ -112,7 +142,10 @@ export default function BillingSettingsPage() {
   const [addonFilter, setAddonFilter] = useState<AddonFilter>("all");
   const [addonSearch, setAddonSearch] = useState("");
 
-  const [addonModal, setAddonModal] = useState<{ mode: "create" } | { mode: "edit"; addon: Addon } | null>(null);
+  const [addonModal, setAddonModal] = useState<AddonModalState | null>(null);
+  // null while loading or when AI billing isn't available on the server.
+  const [aiCatalog, setAiCatalog] = useState<AiCatalog | null>(null);
+  const [togglingId, setTogglingId] = useState<string | null>(null);
   const [featureModal, setFeatureModal] = useState(false);
 
   const loadFees = useCallback(async () => {
@@ -133,7 +166,11 @@ export default function BillingSettingsPage() {
     setLoading(true);
     setError(null);
     try {
+      // AI credit packs come from the AI billing catalog; if that fails the regular add-ons still load.
+      const aiPromise = Promise.all([fetchAiPacks(), fetchAiSettings()]).catch(() => null);
       const [f, a] = await Promise.all([axiosInstance.get(API.features), axiosInstance.get(API.addons)]);
+      const ai = await aiPromise;
+      setAiCatalog(ai ? { creditsPerPaise: ai[1].credits_per_paise, enabled: ai[1].enabled } : null);
       setFeatures(
         listFrom(f.data, "features").map((x: any) => ({
           key: String(x.key),
@@ -152,7 +189,7 @@ export default function BillingSettingsPage() {
           units: Number(x.units ?? 0),
           price_paise: Number(x.price_paise ?? 0),
           active: x.active !== false,
-        })),
+        })).concat((ai?.[0] ?? []).map(aiPackRow)),
       );
     } catch (e) {
       setError(errMsg(e, "Failed to load add-ons and features."));
@@ -172,7 +209,7 @@ export default function BillingSettingsPage() {
 
   const featureLabel = useMemo(() => {
     const m = new Map(features.map((f) => [f.key, f.label]));
-    return (key: string) => m.get(key) ?? key;
+    return (key: string) => (key === AI_CREDITS ? "AI credits" : (m.get(key) ?? key));
   }, [features]);
 
   const purchasableFeatures = features.filter((f) => f.active && f.addon_allowed);
@@ -187,16 +224,38 @@ export default function BillingSettingsPage() {
   }, [addons, addonFilter, addonSearch, featureLabel]);
 
   const toggleAddon = async (addon: Addon, active: boolean) => {
+    if (togglingId) return;
     if (
       !active &&
       !(await confirm({
         title: `Disable "${addon.name}"?`,
-        message: "Companies will no longer be able to buy this pack. Past purchases are kept.",
+        message: addon.ai
+          ? "Companies will no longer be able to buy these AI credits. Credits already bought stay available."
+          : "Companies will no longer be able to buy this pack. Past purchases are kept.",
         confirmLabel: "Disable pack",
         tone: "danger",
       }))
     )
       return;
+    if (addon.ai) {
+      setTogglingId(addon.id);
+      try {
+        const { id, version, ...input } = addon.ai;
+        await updateAiPack(id, version, { ...input, active });
+        toast.success(`"${addon.name}" ${active ? "enabled" : "disabled"}`);
+      } catch (e) {
+        toast.error(
+          isVersionConflict(e)
+            ? "This pack was changed by someone else. Showing the latest — please try again."
+            : aiError(e, "Could not update the pack"),
+        );
+      } finally {
+        // Reload either way: the next edit needs the pack's new version.
+        await loadCatalog();
+        setTogglingId(null);
+      }
+      return;
+    }
     try {
       if (active) await axiosInstance.patch(API.addon(addon.id), { active: true });
       else await axiosInstance.delete(API.addon(addon.id));
@@ -219,14 +278,14 @@ export default function BillingSettingsPage() {
               a.active ? "bg-primary-lighter text-primary-text" : "bg-surface-muted text-muted-foreground",
             )}
           >
-            <Package size={16} />
+            {a.ai ? <Sparkles size={16} /> : <Package size={16} />}
           </span>
           <div className="min-w-0">
             <div className={cn("truncate font-medium", a.active ? "text-foreground" : "text-muted-foreground")}>
               {a.name}
             </div>
             <div className="text-xs text-muted-foreground">
-              +{a.units.toLocaleString("en-IN")} {featureLabel(a.feature_key).toLowerCase()}
+              +{a.units.toLocaleString("en-IN")} {a.ai ? "AI credits" : featureLabel(a.feature_key).toLowerCase()}
             </div>
           </div>
         </div>
@@ -239,7 +298,7 @@ export default function BillingSettingsPage() {
     },
     {
       key: "units",
-      header: "Units",
+      header: "Units / credits",
       align: "right",
       render: (a) => <span className="tabular-nums">{a.units.toLocaleString("en-IN")}</span>,
     },
@@ -251,7 +310,11 @@ export default function BillingSettingsPage() {
         <div className="leading-tight">
           <div className="font-semibold tabular-nums text-foreground">{inr(a.price_paise)}</div>
           <div className="text-xs tabular-nums text-muted-foreground">
-            {a.units > 0 ? `${inr(Math.round((a.price_paise / a.units) * 100) / 100)}/unit` : "—"}
+            {a.ai
+              ? `customer pays ${inr(a.ai.retail_price_paise)}`
+              : a.units > 0
+                ? `${inr(Math.round((a.price_paise / a.units) * 100) / 100)}/unit`
+                : "—"}
           </div>
         </div>
       ),
@@ -263,6 +326,7 @@ export default function BillingSettingsPage() {
         <div className="flex items-center gap-2.5">
           <Switch
             checked={a.active}
+            disabled={togglingId !== null}
             onCheckedChange={(v) => toggleAddon(a, v)}
             aria-label={`${a.active ? "Disable" : "Enable"} ${a.name}`}
           />
@@ -345,12 +409,12 @@ export default function BillingSettingsPage() {
         <SectionHeader
           icon={<Boxes size={18} />}
           title="Add-on packs"
-          description="Sold once and valid until the company's plan expires. The plan must enable the pack and set a finite limit for that feature."
+          description="Sold once and valid until the company's plan expires. The plan must enable the pack and set a finite limit for that feature. AI credit packs don't expire."
           action={
             <Button
               leftIcon={<Plus size={15} />}
               onClick={() => setAddonModal({ mode: "create" })}
-              disabled={loading || purchasableFeatures.length === 0}
+              disabled={loading || (purchasableFeatures.length === 0 && !aiCatalog)}
             >
               New pack
             </Button>
@@ -458,10 +522,20 @@ export default function BillingSettingsPage() {
 
       {addonModal && (
         <AddonModal
+          key={addonModal.mode === "edit" ? `${addonModal.addon.id}:${addonModal.addon.ai?.version ?? ""}` : "new"}
           state={addonModal}
           features={purchasableFeatures}
           featureLabel={featureLabel}
+          aiCatalog={aiCatalog}
           onClose={() => setAddonModal(null)}
+          onLoadLatest={async () => {
+            // A new version changes the modal's key, which replaces the stale form.
+            if (addonModal.mode !== "edit" || !addonModal.addon.ai) return;
+            const latest = (await fetchAiPacks()).find((p) => p.id === addonModal.addon.ai?.id);
+            loadCatalog();
+            setAddonModal(latest ? { mode: "edit", addon: aiPackRow(latest) } : null);
+          }}
+          onUnknownOutcome={loadCatalog}
           onSaved={() => {
             setAddonModal(null);
             loadCatalog();
@@ -706,25 +780,45 @@ function AddonModal({
   state,
   features,
   featureLabel,
+  aiCatalog,
   onClose,
   onSaved,
   onDisable,
+  onLoadLatest,
+  onUnknownOutcome,
 }: {
-  state: { mode: "create" } | { mode: "edit"; addon: Addon };
+  state: AddonModalState;
   features: Feature[];
   featureLabel: (key: string) => string;
+  aiCatalog: AiCatalog | null;
   onClose: () => void;
   onSaved: () => void;
   onDisable: (addon: Addon) => void;
+  onLoadLatest: () => Promise<void>;
+  onUnknownOutcome: () => void;
 }) {
   const editing = state.mode === "edit" ? state.addon : null;
   const [name, setName] = useState(editing?.name ?? "");
-  const [featureKey, setFeatureKey] = useState(editing?.feature_key ?? features[0]?.key ?? "");
+  const [featureKey, setFeatureKey] = useState(
+    editing?.feature_key ?? features[0]?.key ?? (aiCatalog ? AI_CREDITS : ""),
+  );
   const [units, setUnits] = useState(editing ? String(editing.units) : "");
   const [price, setPrice] = useState(editing ? paiseToRupees(editing.price_paise) : "");
   const [active, setActive] = useState(editing?.active ?? true);
   const [saving, setSaving] = useState(false);
   const [touched, setTouched] = useState(false);
+
+  const isAi = featureKey === AI_CREDITS;
+  const aiForm = useAiPackForm({
+    pack: editing?.ai ?? null,
+    name,
+    active,
+    creditsPerPaise: aiCatalog?.creditsPerPaise ?? 0,
+    onSaved,
+    onLoadLatest,
+    onUnknownOutcome,
+  });
+  const busy = saving || aiForm.saving;
 
   const unitsNum = /^\d+$/.test(units) ? Number(units) : NaN;
   const pricePaise = rupeesToPaise(price);
@@ -737,6 +831,7 @@ function AddonModal({
   const hasErrors = Object.values(errors).some(Boolean);
 
   const submit = async () => {
+    if (isAi) return aiForm.submit();
     setTouched(true);
     if (hasErrors) return;
     setSaving(true);
@@ -770,33 +865,43 @@ function AddonModal({
   return (
     <Modal
       isOpen
-      onClose={onClose}
+      onClose={() => !busy && onClose()}
+      closeOnOverlayClick={!isAi}
       title={editing ? "Edit add-on pack" : "New add-on pack"}
-      description={editing ? "The feature can't be changed after creation." : "Sold once, valid until the plan expires."}
+      description={
+        isAi
+          ? editing
+            ? "Applies to future purchases. Credits already bought don't change."
+            : "Sold once from the company's wallet. AI credits don't expire."
+          : editing
+            ? "The feature can't be changed after creation."
+            : "Sold once, valid until the plan expires."
+      }
       footer={
         <>
           {editing?.active && (
-            <Button variant="danger" className="mr-auto" onClick={() => onDisable(editing)} disabled={saving}>
+            <Button variant="danger" className="mr-auto" onClick={() => onDisable(editing)} disabled={busy}>
               Disable pack
             </Button>
           )}
-          <Button variant="ghost" onClick={onClose} disabled={saving}>
-            Cancel
+          <Button variant="ghost" onClick={onClose} disabled={busy}>
+            {isAi && aiForm.stale ? "Close" : "Cancel"}
           </Button>
-          <Button onClick={submit} isLoading={saving}>
+          <Button onClick={submit} isLoading={busy} disabled={isAi && aiForm.stale !== null}>
             {editing ? "Save changes" : "Create pack"}
           </Button>
         </>
       }
     >
       <div className="space-y-4">
+        {isAi && aiForm.alerts}
         <Input
           label="Pack name"
           required
-          placeholder="Extra 1000 contacts"
+          placeholder={isAi ? "15,000 AI credits" : "Extra 1000 contacts"}
           value={name}
           onChange={(e) => setName(e.target.value)}
-          error={touched ? errors.name : undefined}
+          error={isAi ? aiForm.nameError : touched ? errors.name : undefined}
         />
         <Select
           label="Feature"
@@ -808,33 +913,46 @@ function AddonModal({
           options={
             editing
               ? [{ value: editing.feature_key, label: featureLabel(editing.feature_key) }]
-              : features.map((f) => ({ value: f.key, label: `${f.label} (${f.kind})` }))
+              : [
+                  ...features.map((f) => ({ value: f.key, label: `${f.label} (${f.kind})` })),
+                  ...(aiCatalog ? [{ value: AI_CREDITS, label: "AI Assistants (credits)" }] : []),
+                ]
           }
         />
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <Input
-            label="Units"
-            required
-            inputMode="numeric"
-            placeholder="1000"
-            value={units}
-            onChange={(e) => setUnits(e.target.value)}
-            error={touched ? errors.units : undefined}
+        {isAi && aiCatalog && !aiCatalog.enabled && (
+          <Alert
+            variant="info"
+            message="Managed AI is switched off, so companies can't buy AI credits yet. Turn it on under AI Credits → Model rates."
           />
-          <Input
-            label="Price"
-            required
-            inputMode="decimal"
-            leftIcon={<span className="text-sm">₹</span>}
-            placeholder="50"
-            value={price}
-            onChange={(e) => setPrice(e.target.value)}
-            error={touched ? errors.price : undefined}
-            helperText={
-              unitsNum > 0 && pricePaise ? `${inr(Math.round((pricePaise / unitsNum) * 100) / 100)} per unit` : undefined
-            }
-          />
-        </div>
+        )}
+        {isAi ? (
+          aiForm.fields
+        ) : (
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <Input
+              label="Units"
+              required
+              inputMode="numeric"
+              placeholder="1000"
+              value={units}
+              onChange={(e) => setUnits(e.target.value)}
+              error={touched ? errors.units : undefined}
+            />
+            <Input
+              label="Price"
+              required
+              inputMode="decimal"
+              leftIcon={<span className="text-sm">₹</span>}
+              placeholder="50"
+              value={price}
+              onChange={(e) => setPrice(e.target.value)}
+              error={touched ? errors.price : undefined}
+              helperText={
+                unitsNum > 0 && pricePaise ? `${inr(Math.round((pricePaise / unitsNum) * 100) / 100)} per unit` : undefined
+              }
+            />
+          </div>
+        )}
         <Switch checked={active} onCheckedChange={setActive} label="Available for purchase" />
       </div>
     </Modal>

@@ -9,17 +9,20 @@ export interface PickedUser {
   id: string;
   name: string;
   email: string;
+  companyId?: string;
 }
 
 interface UserPickerProps {
   value: PickedUser | null;
   onChange: (user: PickedUser | null) => void;
   placeholder?: string;
+  /** Only list users of this company. */
+  companyId?: string;
   className?: string;
 }
 
 /** Async, searchable user selector backed by GET /super-admin/users. */
-export function UserPicker({ value, onChange, placeholder = "All users", className }: UserPickerProps) {
+export function UserPicker({ value, onChange, placeholder = "All users", companyId, className }: UserPickerProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<PickedUser[]>([]);
@@ -44,12 +47,12 @@ export function UserPicker({ value, onChange, placeholder = "All users", classNa
     const t = setTimeout(async () => {
       try {
         const { data } = await axiosInstance.get("/v1/super-admin/users", {
-          params: { page: 1, limit: 20, ...(query.trim() ? { search: query.trim() } : {}) },
+          params: { page: 1, limit: 20, ...(query.trim() ? { search: query.trim() } : {}), ...(companyId ? { company_id: companyId } : {}) },
         });
         const d = data?.data;
         const raw: any[] = Array.isArray(d?.data) ? d.data : Array.isArray(d?.items) ? d.items : Array.isArray(d) ? d : [];
         if (!cancelled) {
-          setResults(raw.map((x) => ({ id: String(x.id), name: String(x.name || "No name"), email: String(x.email || "") })));
+          setResults(raw.map((x) => ({ id: String(x.id), name: String(x.name || "No name"), email: String(x.email || ""), companyId: x.company_id ? String(x.company_id) : undefined })));
         }
       } catch {
         if (!cancelled) setResults([]);
@@ -61,7 +64,7 @@ export function UserPicker({ value, onChange, placeholder = "All users", classNa
       cancelled = true;
       clearTimeout(t);
     };
-  }, [query, open]);
+  }, [query, open, companyId]);
 
   const choose = (u: PickedUser | null) => {
     onChange(u);
